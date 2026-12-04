@@ -63,8 +63,8 @@ external_components:
     components: [snapclient]
     refresh: 0s
 
-  # Pin Rio's current DSP and Pi-follow components; no moving-branch refresh.
-  - source: github://oolah10293/house-audio-esp32@18503e36b866a6c9eed580359132503b3725cdb2
+  # Pinned DSP and Pi-follow components (not a floating branch).
+  - source: github://oolah10293/house-audio-esp32@abb7691af88dda0086733ef573531deccdef9cc7
     components: [house_sub_dsp, house_rio]
     refresh: 0s
 

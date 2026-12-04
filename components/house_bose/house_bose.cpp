@@ -3,7 +3,9 @@
 #include "esp_http_client.h"
 #include "esp_mac.h"
 #include "esp_wifi.h"
+#include "sdkconfig.h"
 #include <cstdio>
+#include <cstring>
 #include <memory>
 
 namespace esphome { namespace house_bose {
@@ -20,7 +22,17 @@ void HouseBose::setup() {
   renderer_id_ = id;  // Exact pinned Snapclient hello.id format, not a name/IP guess.
   demands_ = xQueueCreate(1, sizeof(Demand));
   reports_ = xQueueCreate(1, sizeof(Report));
-  if (!demands_ || !reports_ || xTaskCreate(worker_entry_, "bose_pi", 8192, this, 1, &worker_handle_) != pdPASS) {
+  BaseType_t started = pdFAIL;
+  if (demands_ != nullptr && reports_ != nullptr) {
+    // Snapcast's player (priority 20) and ESPHome's loop task are both pinned to
+    // core 1. This client stays on core 0 so it cannot time-slice a bit-banged frame.
+#if CONFIG_FREERTOS_NUMBER_OF_CORES > 1
+    started = xTaskCreatePinnedToCore(worker_entry_, "bose_pi", 8192, this, 1, &worker_handle_, 0);
+#else
+    started = xTaskCreate(worker_entry_, "bose_pi", 8192, this, 1, &worker_handle_);
+#endif
+  }
+  if (started != pdPASS) {
     ESP_LOGE(TAG, "Unable to start Pi feedback worker");
     if (demands_) vQueueDelete(demands_);
     if (reports_) vQueueDelete(reports_);
@@ -38,6 +50,11 @@ void HouseBose::dump_config() {
 uint32_t HouseBose::transmit(const uint8_t *frame, size_t size) {
   uint8_t old;
   while (available()) if (!read_byte(&old)) break;  // Discard unrelated/stale replies.
+  // The loop task is priority 1, same as other unpinned ESP-IDF work, so the
+  // scheduler can slice a 208 µs bit. Lift just this frame above those peers.
+  // Wi-Fi and the Snapcast player stay higher, so playback is not stalled.
+  const UBaseType_t previous = uxTaskPriorityGet(nullptr);
+  if (previous < 2) vTaskPrioritySet(nullptr, 2);
   tx_pin_->digital_write(false);
   delayMicroseconds(208);
   for (size_t i = 0; i < size; ++i) {
@@ -48,12 +65,14 @@ uint32_t HouseBose::transmit(const uint8_t *frame, size_t size) {
     }
     tx_pin_->digital_write(false); delayMicroseconds(208);
   }
+  if (previous < 2) vTaskPrioritySet(nullptr, previous);
   const uint32_t finished = millis();
   ESP_LOGD(TAG, "TX %02X %02X %02X %02X (%u bytes)", frame[0], frame[1], frame[2], frame[3], unsigned(size));
   return finished;
 }
 
 void HouseBose::loop() {
+  if (demands_ == nullptr || reports_ == nullptr) return;
   const uint32_t now = millis();
   Demand demand;
   if (xQueueReceive(demands_, &demand, 0) == pdTRUE)
@@ -63,17 +82,20 @@ void HouseBose::loop() {
   while (count++ < 64 && available() && read_byte(&byte)) controller_.receive(byte, now);
   controller_.tick(now);
   const Report report = controller_.report(now);
-  std::string display;
-  if (report.state == State::STANDBY_PENDING) display = "Standby in " + std::to_string(report.remaining_seconds) + " seconds";
-  else if (report.state == State::STANDBY && report.acknowledged) display = "Standby - acknowledged";
+  char countdown[48];
+  const char *display;
+  if (report.state == State::STANDBY_PENDING) {
+    std::snprintf(countdown, sizeof(countdown), "Standby in %u seconds", report.remaining_seconds);
+    display = countdown;
+  } else if (report.state == State::STANDBY && report.acknowledged) display = "Standby - acknowledged";
   else if (report.state == State::AWAKE && report.acknowledged) display = "Awake - acknowledged";
   else if (report.state == State::WAKING) display = "Waking - awaiting acknowledgment";
   else display = report.detail;
-  const bool changed = display != last_status_;
+  const bool changed = last_status_ != display;
   if (changed) {
-    status_sensor_->publish_state(display);
-    ESP_LOGI(TAG, "%s", display.c_str());
-    last_status_ = display;
+    if (status_sensor_ != nullptr) status_sensor_->publish_state(display);
+    ESP_LOGI(TAG, "%s", display);
+    last_status_.assign(display);
   }
   // Latest-value queue also lets the worker refuse to replay an old status if
   // the main loop stops. No mutable C++ string or ESPHome entity crosses tasks.
@@ -83,11 +105,17 @@ void HouseBose::loop() {
 }
 
 namespace {
+constexpr size_t kMaxHttpBody = 16384;
 struct ResponseBuffer { std::string *body; bool too_large{false}; };
 esp_err_t on_http(esp_http_client_event_t *event) {
   auto *buffer = static_cast<ResponseBuffer *>(event->user_data);
+  if (buffer == nullptr || buffer->body == nullptr) return ESP_FAIL;
   if (event->event_id == HTTP_EVENT_ON_DATA && event->data_len > 0) {
-    if (buffer->body->size() + size_t(event->data_len) > 65536) { buffer->too_large = true; return ESP_FAIL; }
+    const size_t incoming = size_t(event->data_len);
+    if (incoming > kMaxHttpBody || buffer->body->size() > kMaxHttpBody - incoming) {
+      buffer->too_large = true;
+      return ESP_FAIL;
+    }
     buffer->body->append(static_cast<const char *>(event->data), event->data_len);
   }
   return ESP_OK;
@@ -95,18 +123,21 @@ esp_err_t on_http(esp_http_client_event_t *event) {
 }
 
 int HouseBose::request_(const std::string &path, const std::string *body, std::string &response) {
-  response.clear(); ResponseBuffer buffer{&response};
+  response.clear();
+  ResponseBuffer buffer{&response};
   const std::string url = server_url_ + path;
   esp_http_client_config_t config{};
-  config.url = url.c_str(); config.timeout_ms = 900;
-  config.event_handler = on_http; config.user_data = &buffer;
+  config.url = url.c_str();
+  config.timeout_ms = 900;
+  config.event_handler = on_http;
+  config.user_data = &buffer;
   config.disable_auto_redirect = true;
   auto client = esp_http_client_init(&config);
   if (!client) return -1;
-  if (body) {
+  if (body != nullptr) {
     esp_http_client_set_method(client, HTTP_METHOD_POST);
     esp_http_client_set_header(client, "Content-Type", "application/json");
-    esp_http_client_set_post_field(client, body->data(), body->size());
+    esp_http_client_set_post_field(client, body->data(), int(body->size()));
   }
   const auto error = esp_http_client_perform(client);
   const int status = error == ESP_OK && !buffer.too_large ? esp_http_client_get_status_code(client) : -1;
@@ -116,15 +147,35 @@ int HouseBose::request_(const std::string &path, const std::string *body, std::s
 
 void HouseBose::worker_() {
   std::string sub_id, response;
+  response.reserve(1024);
   Report latest{}, sent{};
   bool have_report = false, have_sent = false;
   uint32_t polled_at = millis() - 2000, posted_at = millis() - 5000;
   while (true) {
     uint32_t now = millis();
     if (xQueueReceive(reports_, &latest, 0) == pdTRUE) have_report = true;
+    const bool poll_due = elapsed(now, polled_at, 2000);
+    const uint32_t post_interval = have_report && latest.state == State::STANDBY_PENDING ? 1000u : 4000u;
+    const bool changed = !have_sent || latest.mode != sent.mode || latest.state != sent.state ||
+                         latest.acknowledged != sent.acknowledged || std::strcmp(latest.detail, sent.detail) != 0;
+    const bool fresh = have_report && !elapsed(now, latest.sampled_ms, 1500);
+    const bool post_due = fresh && !sub_id.empty() &&
+                          ((changed && elapsed(now, posted_at, 500)) || elapsed(now, posted_at, post_interval));
+    if (!poll_due && !post_due) {
+      uint32_t wait_ms = 2000u - uint32_t(now - polled_at);
+      if (!sub_id.empty() && have_report) {
+        const uint32_t since_post = uint32_t(now - posted_at);
+        if (since_post < post_interval && post_interval - since_post < wait_ms)
+          wait_ms = post_interval - since_post;
+      }
+      if (wait_ms > 200) wait_ms = 200;  // still notice a mode or countdown change promptly
+      if (wait_ms < 20) wait_ms = 20;
+      if (xQueueReceive(reports_, &latest, pdMS_TO_TICKS(wait_ms)) == pdTRUE) have_report = true;
+      continue;
+    }
     wifi_ap_record_t ap{};
     const bool connected = esp_wifi_sta_get_ap_info(&ap) == ESP_OK;
-    if (elapsed(now, polled_at, 2000)) {
+    if (poll_due) {
       polled_at = now;
       Demand demand; demand.received_ms = now;
       if (connected && sub_id.empty() && request_("/api/subwoofers", nullptr, response) == 200) {
@@ -143,11 +194,11 @@ void HouseBose::worker_() {
     // Refresh after HTTP wait so old acknowledgments/countdowns aren't posted.
     if (xQueueReceive(reports_, &latest, 0) == pdTRUE) have_report = true;
     now = millis();
-    const bool changed = !have_sent || latest.mode != sent.mode || latest.state != sent.state ||
-                         latest.acknowledged != sent.acknowledged || std::strcmp(latest.detail, sent.detail) != 0;
+    const bool changed_now = !have_sent || latest.mode != sent.mode || latest.state != sent.state ||
+                             latest.acknowledged != sent.acknowledged || std::strcmp(latest.detail, sent.detail) != 0;
     const uint32_t interval = latest.state == State::STANDBY_PENDING ? 1000 : 4000;
     if (connected && !sub_id.empty() && have_report && !elapsed(now, latest.sampled_ms, 1500) &&
-        ((changed && elapsed(now, posted_at, 500)) || elapsed(now, posted_at, interval))) {
+        ((changed_now && elapsed(now, posted_at, 500)) || elapsed(now, posted_at, interval))) {
       Json body(cJSON_CreateObject(), cJSON_Delete);
       if (body) {
         cJSON_AddStringToObject(body.get(), "rendererId", renderer_id_.c_str());
@@ -167,9 +218,8 @@ void HouseBose::worker_() {
       }
       posted_at = millis();
       // Avoid a hot retry loop when a transition could not be delivered.
-      if (!have_sent || changed) vTaskDelay(pdMS_TO_TICKS(250));
+      if (!have_sent || changed_now) vTaskDelay(pdMS_TO_TICKS(250));
     }
-    vTaskDelay(pdMS_TO_TICKS(100));
   }
 }
 }}  // namespace

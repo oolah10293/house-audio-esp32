@@ -46,7 +46,17 @@ class BoseController {
   explicit BoseController(BoseTransport &transport) : transport_(transport) {}
   void begin(uint32_t now) { boot_at_ = now; begun_ = true; }
   void set_mode(Mode mode) {
-    if (mode != mode_ || failed_) { failed_ = false; attempts_ = 0; }
+    // A duplicate of the current mode must not restart the grace timer.
+    // Reselecting the same mode after a failed exchange is the explicit retry.
+    if (mode == mode_) {
+      if (!failed_) return;
+      failed_ = false;
+      attempts_ = 0;
+      pending_ = false;
+      return;
+    }
+    failed_ = false;
+    attempts_ = 0;
     mode_ = mode;
     pending_ = false;
   }
@@ -144,6 +154,7 @@ class BoseController {
     r.acknowledged = last_ack_ && !active_ && (state_ == State::AWAKE || state_ == State::STANDBY);
     const char *detail = "Waiting for initial standby command";
     if (state_ == State::ERROR) detail = failed_ ? "Bose did not acknowledge after 3 attempts; reselect mode to retry" : "Bose reply missing or invalid; retrying";
+    else if (active_ && volume_only_) detail = "Attenuation command requested; awaiting acknowledgment";
     else if (active_) detail = target_awake_ ? "Wake/configuration in progress" : "Standby command requested; awaiting acknowledgment";
     else if (r.acknowledged) detail = "Bose command acknowledged; physical amplifier power is not measured";
     if (pending_ && !active_ && state_ == State::AWAKE) {
@@ -161,7 +172,9 @@ class BoseController {
   void start_(uint32_t now, bool awake, bool volume_only) {
     target_awake_ = awake; volume_only_ = volume_only; active_ = true;
     step_ = 0; sequence_at_ = now; retry_pending_ = false; last_ack_ = false;
-    state_ = awake ? State::WAKING : State::UNKNOWN;
+    // Attenuation is not a wake. Leave the applied awake/standby state in place
+    // so status does not report "waking" for a volume write.
+    if (!volume_only) state_ = awake ? State::WAKING : State::UNKNOWN;
   }
   void send_() {
     const uint8_t wake[] = {1, 0, 0, 1}, standby[] = {1, 0, 0x80, 0x81};

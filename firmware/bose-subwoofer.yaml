@@ -75,8 +75,8 @@ external_components:
     components: [snapclient]
     refresh: 0s
 
-  # Runtime crossover and Bose control; immutable release component revision.
-  - source: github://oolah10293/house-audio-esp32@92608cf75bf470e91de00fb08437a606f7adeb96
+  # Pinned component sources (not a floating branch).
+  - source: github://oolah10293/house-audio-esp32@abb7691af88dda0086733ef573531deccdef9cc7
     components: [house_sub_dsp, house_bose]
     refresh: 0s
 
