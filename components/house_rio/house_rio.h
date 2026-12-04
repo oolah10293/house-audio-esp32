@@ -28,11 +28,15 @@ class HouseRio : public Component {
   house_sub_dsp::HouseSubDSP *dsp_{nullptr};
   text_sensor::TextSensor *status_sensor_{nullptr};
   TaskHandle_t worker_handle_{nullptr};
-  std::string server_url_, renderer_id_, last_display_;
+  std::string server_url_, renderer_id_;
   std::atomic<bool> audio_muted_{true};
   std::atomic<bool> have_demand_{false};
   std::atomic<bool> pi_available_{false};
   bool last_applied_muted_{true};
+  bool status_shown_{false};
+  bool shown_muted_{true};
+  bool shown_have_demand_{false};
+  bool shown_pi_available_{false};
 };
 
 }}  // namespace esphome::house_rio

@@ -2,6 +2,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 
 namespace esphome {
 namespace house_sub_dsp {
@@ -126,10 +127,19 @@ class MonoCrossover {
     return out;
   }
 
+  // Subnormals stall the ESP32-S3 FPU. Quiet passages and a muted sub would
+  // otherwise leave the biquad state denormal and spike the audio task.
+  static float flush_denormal_(float v) {
+    uint32_t bits;
+    static_assert(sizeof(float) == sizeof(uint32_t), "PCM filter assumes 32-bit float");
+    std::memcpy(&bits, &v, sizeof(bits));
+    return (bits & 0x7f800000u) == 0 ? 0.0f : v;
+  }
+
   static float run_(float x, const Coeffs &c, State &s) {
-    const float y = c.b0 * x + s.z1;
-    s.z1 = c.b1 * x - c.a1 * y + s.z2;
-    s.z2 = c.b2 * x - c.a2 * y;
+    const float y = flush_denormal_(c.b0 * x + s.z1);
+    s.z1 = flush_denormal_(c.b1 * x - c.a1 * y + s.z2);
+    s.z2 = flush_denormal_(c.b2 * x - c.a2 * y);
     return y;
   }
 

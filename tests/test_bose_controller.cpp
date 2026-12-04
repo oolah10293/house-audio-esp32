@@ -1,5 +1,6 @@
 #include "../components/house_bose/bose_controller.h"
 #include <cassert>
+#include <cstring>
 #include <functional>
 #include <iostream>
 #include <vector>
@@ -86,7 +87,13 @@ int main() {
     assert(r.frames.back()[2] == 0x80); // canceled wake doesn't finish configuring/unmute
     r.controller.set_mode(Mode::FORCE_AWAKE); r.run(2000);
     assert(r.report().state == State::AWAKE);
-    r.controller.set_attenuation(23); r.run(1000);
+    r.controller.set_attenuation(23);
+    const auto before_volume = r.frames.size();
+    while (r.frames.size() == before_volume) r.step();
+    const Report mid = r.report();
+    assert(mid.state == State::AWAKE && !mid.acknowledged);
+    assert(std::strstr(mid.detail, "Attenuation") != nullptr);
+    r.run(1000);
     assert(r.frames.back() == (std::vector<uint8_t>{2,0,23,21}));
     const auto count = r.frames.size(); r.run(1000); assert(r.frames.size() == count);
   }
@@ -101,6 +108,15 @@ int main() {
   {
     Rig r(0xFFFFF000U); r.sustained(true, 6); r.sustained(false, 31);
     assert(r.report().state == State::STANDBY); // rollover
+  }
+  {
+    Rig r; r.sustained(true, 5); r.sustained(false, 10);
+    assert(r.report().state == State::STANDBY_PENDING);
+    const auto remaining = r.report().remaining_seconds;
+    r.controller.set_mode(Mode::AUTO);  // same mode, not a retry
+    r.run(1000);
+    assert(r.report().state == State::STANDBY_PENDING);
+    assert(r.report().remaining_seconds < remaining);  // grace was not restarted
   }
   std::cout << "PASS: boot, presence, grace, cancellation, outages, TTL, overrides, retries, ACK validation, attenuation and rollover\n";
 }
