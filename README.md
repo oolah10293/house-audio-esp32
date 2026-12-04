@@ -1,5 +1,25 @@
 # House Audio ESP32
 
+## What is actually running
+
+Only facts the written records already call owner-confirmed or flashed. If a record does not say it, this section says **unknown, owner to confirm**.
+
+**Five speakers.** On 2026-11-20 John reported OTA from his Windows PC, then synchronization and Snapcast volume, on all five. ESPHome on that PC that day was `2026.4.0`. The five YAMLs he staged came from commit `98497355fbf6c03afec042ac95dca37630354b76`. Sources: [handoff, five-node acceptance](docs/ESPHOME_LOCAL_SETUP_AND_UPGRADE_HANDOFF.md#final-five-node-functional-acceptance--owner-confirmed-2026-11-20) and [five-node note](docs/ESPHOME_FIVE_NODE_FINAL_CONFIGURATION_2026-11-20.md).
+
+| Room | Config | Address |
+| --- | --- | --- |
+| Motorola radio | `house-audio-c6-3` | `192.168.1.161` |
+| Emerson radio | `house-audio-c6-4` | `192.168.1.179` |
+| Basement stereo | `house-audio-s3-1` | `192.168.1.117` |
+| Music Room stereo | `house-audio-s3-2` | `192.168.1.100` |
+| Garage stereo | `house-audio-s3-5` | `192.168.1.124` |
+
+Exact firmware hash on each speaker: **unknown, owner to confirm**. Long listening without dropouts: **unknown, owner to confirm** ([issue #3](https://github.com/oolah10293/house-audio-esp32/issues/3) is still open). Whether the PC is still on ESPHome 2026.4.0: **unknown, owner to confirm**.
+
+**Rio and Bose.** Same handoff, later the same day. John said both are playing and in sync. Rio at `192.168.1.131` mutes when the last assigned speaker stops and unmutes when music returns. Bose at `192.168.1.110` goes to standby after the 30-second delay and wakes when music returns. He then said to assume the rest. Bose manual Force standby / Force awake, and whether tuning survives a restart: **unknown, owner to confirm** (assumed, not checked). Firmware hashes, and the git SHA of the YAML he downloaded: **unknown, owner to confirm**. The handoff records the staged file sizes (Rio 4,589 bytes, Bose 6,532 bytes) and does not record those hashes.
+
+**Lite-On CD player** (installer target `192.168.1.175`). **Installed image: 3.6.** [3.6 install note](cd-arduino/docs/CD_PLAYER_3_6_INSTALL.md): John's Pi updater output reported source `6aeecb5314b51595f2db2d3b444ce9fc591d1af1` and running MD5 `52692fc99f66637743dfba3f982b3c6c`, and he then said the Sources name "LiteOn CD Player" is correct. CD playback, automatic takeover, and session restore after that update: **unknown, owner to confirm**. The last listening he accepted was **3.5** (most of one CD, six speakers, no dropouts): [3.5 install note](cd-arduino/docs/CD_PLAYER_3_5_INSTALL.md). 3.5 is the rollback. The 3.5 updater output showed the player was on 3.4 immediately before that update. Older pages that still call 3.4 the installed image (`docs/MAIN_BASELINE_2026-11-20.md`, the 2026-11-20 lines in `cd-arduino/docs/DELIVERY_ACCEPTANCE_GATE.md`) are dated checkpoints. They were not rewritten.
+
 ## Authoritative development baseline — main
 
 **Five audio renderers:** [final source configuration and deployment status](docs/ESPHOME_FIVE_NODE_FINAL_CONFIGURATION_2026-11-20.md) — Motorola, Emerson, Basement, Music Room, and Garage stereo. Source finalized; all five compiled, installed via OTA, and functionally accepted by owner report (audio/synchronization/volume; long-duration stability still open).
@@ -10,11 +30,11 @@ Start new work from `main`, not a historical feature branch. See [consolidation 
 
 ## Lite-On CD delivery: versioned names and no ambiguous packages (user requirement)
 
-**LiteOn 3.6 is built and published for Pi OTA:** the only functional source change is the S3's registered display name, now `LiteOn CD Player`. Exact compiled SHA `6aeecb5314b51595f2db2d3b444ce9fc591d1af1`; [successful CI](https://github.com/oolah10293/house-audio-esp32/actions/runs/45310557918), [verified release and OTA instructions](cd-arduino/docs/CD_PLAYER_3_6_INSTALL.md). **Pi OTA to 3.6 confirmed by owner-supplied updater output**: S3 reported compiled source SHA `6aeecb5314b51595f2db2d3b444ce9fc591d1af1` and running MD5 `52692fc99f66637743dfba3f982b3c6c`. The new friendly name in the gateway/Sources page and actual CD playback after update remain to be verified. The last owner-accepted six-speaker CD listening session was on **3.5** ([v3.5 field evidence](cd-arduino/docs/CD_PLAYER_3_5_INSTALL.md)); 3.5 remains the immediate rollback version.
+**LiteOn 3.6 is built and published for Pi OTA:** the only functional source change is the S3's registered display name, now `LiteOn CD Player`. Exact compiled SHA `6aeecb5314b51595f2db2d3b444ce9fc591d1af1`; [successful CI](https://github.com/oolah10293/house-audio-esp32/actions/runs/45310557918), [verified release and OTA instructions](cd-arduino/docs/CD_PLAYER_3_6_INSTALL.md). **Pi OTA to 3.6 confirmed by owner-supplied updater output**: S3 reported compiled source SHA `6aeecb5314b51595f2db2d3b444ce9fc591d1af1` and running MD5 `52692fc99f66637743dfba3f982b3c6c`. The owner later confirmed the Sources name is correct; see the 3.6 install note. Actual CD playback after the 3.6 update has not been reported. The last owner-accepted six-speaker CD listening session was on **3.5** ([v3.5 field evidence](cd-arduino/docs/CD_PLAYER_3_5_INSTALL.md)); 3.5 remains the immediate rollback version.
 
 **Read this before touching the Lite-On SOHW-1633SX CD sketch or sending any CD files.**
 
-- **Current hardware-confirmed Lite-On CD release:** `LiteOn CD player 3.4` (compiled source `f7741b4c9faf160e84c8ca9fb5dde6da7989d59c`). OTA identity and both audio/data disc-swap directions passed by user report/screenshots; see `cd-arduino/docs/CD_PLAYER_3_4_INSTALL.md`. A few prior timeout messages remain unexplained. Do not claim the remaining 502/RST failure is conclusively gone without fresh gateway logs. Version 2.0 was a historical package, not the current release. The user-facing Pi integration package name remains `HouseMusic_CD_Pi.zip`.
+- **Installed Lite-On image:** `LiteOn CD player 3.6`, as in **What is actually running** above and `cd-arduino/docs/CD_PLAYER_3_6_INSTALL.md`. Do not describe 3.4 as the current release. 3.4 (compiled source `f7741b4c9faf160e84c8ca9fb5dde6da7989d59c`) was the image before the 3.5 update. Its OTA identity and both audio/data disc-swap directions passed by user report/screenshots at that time; see `cd-arduino/docs/CD_PLAYER_3_4_INSTALL.md`. That history is unchanged. A few prior timeout messages remain unexplained. Do not claim the remaining 502/RST failure is conclusively gone without fresh gateway logs. Version 2.0 was a historical package. The user-facing Pi integration package name remains `HouseMusic_CD_Pi.zip`.
 - Use a clear version number for successive approved releases. Never hand off names with `Recovery`, `Transport`, `USB`, `Test`, `Auto`, or other suffixes that make versions indistinguishable. Internal Git refs and manifests may carry revision information.
 - Archive must contain a clear `VERSION.txt` stating the **exact commit**, whether automatic-playback identity (`bootSession`/`discRevision`) is present, compile status, and *not yet tested on hardware* where applicable. In the response, identify what's installed versus what's in the new package.
 - Before delivery, verify from the **actual ZIP** that its Arduino sketch contains the intended automatic-playback identifiers and **does not** contain the old webpage declaration `It does not automatically change House Music playback.` Never confuse the old working v0.2 sketch with the automatic-playback candidate again.
