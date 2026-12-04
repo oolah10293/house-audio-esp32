@@ -41,7 +41,7 @@ assert config["external_components"][0]["source"] == (
 )
 source = config["external_components"][1]["source"]
 assert source == ("github://oolah10293/house-audio-esp32@"
-                  "92608cf75bf470e91de00fb08437a606f7adeb96")
+                  "abb7691af88dda0086733ef573531deccdef9cc7")
 assert set(config["external_components"][1]["components"]) == {"house_sub_dsp", "house_bose"}
 assert config["house_bose"]["tx_pin"]["number"] == "GPIO43"
 assert config["house_bose"]["tx_pin"]["inverted"] is True
